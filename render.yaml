@@ -19,7 +19,7 @@ services:
       - key: APP_SIMULATION_GRPC_ENABLED
         value: "false"
       - key: APP_S3_REGION
-        value: auto
+        value: us-east-1
       - key: APP_S3_BUCKET
         value: fiscal-attachments
       - key: APP_S3_PATH_STYLE_ACCESS

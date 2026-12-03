@@ -29,7 +29,7 @@ services:
       - key: OTLP_ENABLED
         value: "true"
       - key: APP_CORS_ALLOWED_ORIGINS
-        value: https://gf-pwa.onrender.com
+        value: https://gf-pwa.onrender.com,https://gestao-financeira-faculdade.github.io
       - key: APP_ERROR_BASE_URI
         value: https://gf-api.onrender.com/api/errors
       - key: DB_URL

@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 @Component
@@ -255,9 +254,8 @@ public class GrpcRiskSimulationAdapter implements RiskSimulationEnginePort {
     public RiskSimulationResponse simulateDeterministicCpu(RiskSimulationRequest request) {
         long startNanos = System.nanoTime();
         DailyCashFlowSchedule schedule = buildDailySchedule(request);
-        SimulationMatrix matrix = runMonteCarloScenarios(request, schedule);
-        DailyProjectionBand[] bands = computeDailyPercentileBands(matrix.balancesByDay(), request.getHorizonDays());
-        return buildCpuSimulationResponse(bands, matrix.ruinedScenarios(), request.getNumScenarios(), startNanos);
+        ScenarioSweep sweep = runMonteCarloScenarios(request, schedule);
+        return buildCpuSimulationResponse(sweep.bands(), sweep.ruinedScenarios(), request.getNumScenarios(), startNanos);
     }
 
     private DailyCashFlowSchedule buildDailySchedule(RiskSimulationRequest request) {
@@ -277,52 +275,69 @@ public class GrpcRiskSimulationAdapter implements RiskSimulationEnginePort {
         return new DailyCashFlowSchedule(fixedPayable, varPayable, receivable);
     }
 
-    private SimulationMatrix runMonteCarloScenarios(RiskSimulationRequest request, DailyCashFlowSchedule schedule) {
+    /**
+     * Advances every scenario one day at a time (day-major order), so only O(numScenarios) values live
+     * in memory instead of a horizon x numScenarios matrix (60 days x 200k scenarios was 96 MB and pushed
+     * the container past its memory limit). Each scenario keeps its own PRNG state, so its random stream,
+     * and therefore every percentile, is identical to the scenario-major order of the C++ engine.
+     */
+    private ScenarioSweep runMonteCarloScenarios(RiskSimulationRequest request, DailyCashFlowSchedule schedule) {
         int horizon = request.getHorizonDays();
         int numScenarios = request.getNumScenarios();
         long baseSeed = request.getRandomSeed() != 0L ? request.getRandomSeed() : 42L;
+        long initialBalanceCents = request.getInitialBalanceCents();
         double defaultRate = normalizeFraction(request.getExpectedDefaultRate());
         double costShock = normalizeFraction(request.getVariableCostShockPct());
 
-        long[][] balancesByDay = new long[horizon][numScenarios];
-        AtomicInteger ruinedScenarios = new AtomicInteger(0);
-
+        long[] prngStates = new long[numScenarios];
+        long[] balances = new long[numScenarios];
+        boolean[] ruined = new boolean[numScenarios];
         IntStream.range(0, numScenarios).parallel().forEach(scenario -> {
-            boolean ruined = simulateSingleScenario(
-                    scenario, baseSeed, request.getInitialBalanceCents(),
-                    defaultRate, costShock, schedule, balancesByDay
-            );
-            if (ruined) {
-                ruinedScenarios.incrementAndGet();
-            }
+            prngStates[scenario] = initializePrngState(baseSeed, scenario);
+            balances[scenario] = initialBalanceCents;
+            ruined[scenario] = initialBalanceCents < 0L;
         });
-        return new SimulationMatrix(balancesByDay, ruinedScenarios.get());
+
+        long[] sortedDayBalances = new long[numScenarios];
+        DailyProjectionBand[] bands = new DailyProjectionBand[horizon];
+        for (int day = 0; day < horizon; day++) {
+            int currentDay = day;
+            IntStream.range(0, numScenarios).parallel().forEach(scenario -> advanceScenarioOneDay(
+                    scenario, currentDay, defaultRate, costShock, schedule, prngStates, balances, ruined
+            ));
+            System.arraycopy(balances, 0, sortedDayBalances, 0, numScenarios);
+            bands[day] = buildDailyProjectionBand(day, sortedDayBalances);
+        }
+
+        int ruinedScenarios = 0;
+        for (boolean scenarioRuined : ruined) {
+            if (scenarioRuined) {
+                ruinedScenarios++;
+            }
+        }
+        return new ScenarioSweep(bands, ruinedScenarios);
     }
 
-    private boolean simulateSingleScenario(
+    private static void advanceScenarioOneDay(
             int scenario,
-            long baseSeed,
-            long initialBalanceCents,
+            int day,
             double defaultRate,
             double costShock,
             DailyCashFlowSchedule schedule,
-            long[][] balancesByDay
+            long[] prngStates,
+            long[] balances,
+            boolean[] ruined
     ) {
-        long state = initializePrngState(baseSeed, scenario);
-        long currentBalance = initialBalanceCents;
-        boolean ruined = currentBalance < 0L;
+        PrngStep receivableStep = sampleRealizedReceivable(schedule.receivable()[day], defaultRate, prngStates[scenario]);
+        PrngStep variablePayStep = sampleRealizedVariablePayable(
+                schedule.varPayable()[day], costShock, receivableStep.nextState()
+        );
+        long currentBalance = balances[scenario]
+                + receivableStep.amountCents() - schedule.fixedPayable()[day] - variablePayStep.amountCents();
 
-        for (int day = 0; day < balancesByDay.length; day++) {
-            PrngStep receivableStep = sampleRealizedReceivable(schedule.receivable()[day], defaultRate, state);
-            state = receivableStep.nextState();
-            PrngStep variablePayStep = sampleRealizedVariablePayable(schedule.varPayable()[day], costShock, state);
-            state = variablePayStep.nextState();
-
-            currentBalance += receivableStep.amountCents() - schedule.fixedPayable()[day] - variablePayStep.amountCents();
-            ruined = ruined || currentBalance < 0L;
-            balancesByDay[day][scenario] = currentBalance;
-        }
-        return ruined;
+        prngStates[scenario] = variablePayStep.nextState();
+        balances[scenario] = currentBalance;
+        ruined[scenario] = ruined[scenario] || currentBalance < 0L;
     }
 
     private static long initializePrngState(long baseSeed, int scenario) {
@@ -349,14 +364,6 @@ public class GrpcRiskSimulationAdapter implements RiskSimulationEnginePort {
         double u2 = toUnitDouble(xorshiftOutput(state2));
         double shockMultiplier = Math.max(0.0, 1.0 + costShock * ((u1 + u2 - 1.0) + 0.25));
         return new PrngStep(Math.round(varPayableCents * shockMultiplier), state2);
-    }
-
-    private DailyProjectionBand[] computeDailyPercentileBands(long[][] balancesByDay, int horizon) {
-        DailyProjectionBand[] bands = new DailyProjectionBand[horizon];
-        IntStream.range(0, horizon).parallel().forEach(day ->
-                bands[day] = buildDailyProjectionBand(day, balancesByDay[day])
-        );
-        return bands;
     }
 
     private DailyProjectionBand buildDailyProjectionBand(int day, long[] dayBalances) {
@@ -482,7 +489,7 @@ public class GrpcRiskSimulationAdapter implements RiskSimulationEnginePort {
     private record DailyCashFlowSchedule(long[] fixedPayable, long[] varPayable, long[] receivable) {
     }
 
-    private record SimulationMatrix(long[][] balancesByDay, int ruinedScenarios) {
+    private record ScenarioSweep(DailyProjectionBand[] bands, int ruinedScenarios) {
     }
 
     private record PrngStep(long amountCents, long nextState) {

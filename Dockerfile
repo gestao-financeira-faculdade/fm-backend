@@ -17,7 +17,12 @@ COPY --from=build /workspace/extracted/spring-boot-loader/ ./
 COPY --from=build /workspace/extracted/snapshot-dependencies/ ./
 COPY --from=build /workspace/extracted/application/ ./
 ENV JAVA_BASE_OPTS="-Xms64m -Xmx256m -XX:+UseSerialGC -XX:+UseCompactObjectHeaders --enable-native-access=ALL-UNNAMED"
-RUN java $JAVA_BASE_OPTS -XX:AOTCacheOutput=app.aot \
+RUN unset $(env | grep -o '^OTEL_[A-Za-z0-9_]*'); \
+java $JAVA_BASE_OPTS -XX:AOTCacheOutput=app.aot \
+-Dmanagement.tracing.export.enabled=false \
+-Dmanagement.tracing.export.otlp.enabled=false \
+-Dmanagement.otlp.metrics.export.enabled=false \
+-Dmanagement.logging.export.otlp.enabled=false \
       -Dspring.context.exit=onRefresh \
       -Dspring.flyway.enabled=false \
       -Dspring.jpa.hibernate.ddl-auto=none \

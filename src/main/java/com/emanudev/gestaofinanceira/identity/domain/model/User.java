@@ -38,6 +38,11 @@ public record User(
         fullName = fullName.trim();
     }
 
+    public static User create(String fullName, String email, String passwordHash, Role role, Instant now) {
+        Objects.requireNonNull(now, "Timestamp must not be null");
+        return new User(UUID.randomUUID(), fullName, email, passwordHash, role, true, now, now);
+    }
+
     public boolean isActive() {
         return active;
     }

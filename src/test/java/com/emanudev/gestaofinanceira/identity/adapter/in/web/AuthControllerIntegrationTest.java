@@ -9,12 +9,17 @@ import com.emanudev.gestaofinanceira.identity.application.port.out.RefreshTokenR
 import com.emanudev.gestaofinanceira.identity.application.port.out.RefreshTokenRepositoryPort.Consumption;
 import com.emanudev.gestaofinanceira.identity.application.port.out.UserRepositoryPort;
 import com.emanudev.gestaofinanceira.identity.application.usecase.AuthenticateUserUseCase;
+import com.emanudev.gestaofinanceira.identity.application.usecase.CreateUserUseCase;
+import com.emanudev.gestaofinanceira.identity.application.usecase.ListUsersUseCase;
 import com.emanudev.gestaofinanceira.identity.application.usecase.GetCurrentUserUseCase;
 import com.emanudev.gestaofinanceira.identity.application.usecase.LogoutUseCase;
 import com.emanudev.gestaofinanceira.identity.application.usecase.RefreshTokenUseCase;
 import com.emanudev.gestaofinanceira.identity.config.SecurityConfig;
 import com.emanudev.gestaofinanceira.shared.adapter.in.web.GlobalExceptionHandler;
 import com.emanudev.gestaofinanceira.shared.config.ApplicationProperties;
+import com.emanudev.gestaofinanceira.shared.application.AuditTrailPort;
+import com.emanudev.gestaofinanceira.shared.application.PageQuery;
+import com.emanudev.gestaofinanceira.shared.application.PagedResult;
 import com.emanudev.gestaofinanceira.identity.domain.model.RefreshToken;
 import com.emanudev.gestaofinanceira.identity.domain.model.Role;
 import com.emanudev.gestaofinanceira.identity.domain.model.User;
@@ -54,6 +59,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -301,6 +308,76 @@ class AuthControllerIntegrationTest {
     }
 
     @Test
+    @DisplayName("Usuários: só ADMIN lista e cria; ANALISTA e AUDITOR recebem 403")
+    void userAdministrationShouldBeAdminOnly() throws Exception {
+        String body = """
+                {"fullName":"Maria Souza","email":"maria@empresa.com","password":"Senha123","role":"ANALISTA"}
+                """;
+        for (User user : new User[]{analistaUser, auditorUser}) {
+            String token = tokenProvider.issueAccessToken(user).accessToken();
+            mockMvc.perform(get("/v1/users").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/v1/users").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(post("/v1/users").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /v1/users cria o usuário (201), que consegue entrar; e-mail repetido devolve 422")
+    void adminShouldCreateUserThatCanLogIn() throws Exception {
+        String adminToken = tokenProvider.issueAccessToken(adminUser).accessToken();
+        String body = """
+                {"fullName":"Maria Souza","email":"Maria@Empresa.com","password":"Senha123","role":"ANALISTA"}
+                """;
+
+        mockMvc.perform(post("/v1/users").header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(header().exists("Location"))
+                .andExpect(jsonPath("$.email").value("maria@empresa.com"))
+                .andExpect(jsonPath("$.role").value("ANALISTA"))
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+
+        mockMvc.perform(post("/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"maria@empresa.com","password":"Senha123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.role").value("ANALISTA"));
+
+        mockMvc.perform(post("/v1/users").header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error_code").value("DUPLICATE_USER_EMAIL"));
+
+        mockMvc.perform(get("/v1/users").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(4))
+                .andExpect(jsonPath("$.items[0].fullName").value("Administrador Financeiro"));
+    }
+
+    @Test
+    @DisplayName("POST /v1/users recusa senha fraca, e-mail inválido e perfil ausente com 400")
+    void createUserShouldValidatePayload() throws Exception {
+        String adminToken = tokenProvider.issueAccessToken(adminUser).accessToken();
+        for (String body : new String[]{
+                "{\"fullName\":\"Maria\",\"email\":\"maria@empresa.com\",\"password\":\"somenteletras\",\"role\":\"ADMIN\"}",
+                "{\"fullName\":\"Maria\",\"email\":\"maria@empresa.com\",\"password\":\"abc1\",\"role\":\"ADMIN\"}",
+                "{\"fullName\":\"Maria\",\"email\":\"nao-e-email\",\"password\":\"Senha123\",\"role\":\"ADMIN\"}",
+                "{\"fullName\":\"Maria\",\"email\":\"maria@empresa.com\",\"password\":\"Senha123\"}"
+        }) {
+            mockMvc.perform(post("/v1/users").header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
     @DisplayName("DEF-05/26: token sem exp, sem jti ou com emissor errado é rejeitado com 401")
     void shouldRejectTokensWithoutExpirationOrWithWrongIssuer() throws Exception {
         Instant now = Instant.now();
@@ -537,6 +614,13 @@ class AuthControllerIntegrationTest {
             byEmail.put(user.email().toLowerCase(), user);
             return user;
         }
+
+        @Override
+        public PagedResult<User> findPage(PageQuery page) {
+            List<User> sorted = byId.values().stream().sorted(Comparator.comparing(User::fullName)).toList();
+            List<User> slice = sorted.stream().skip(page.offset()).limit(page.size()).toList();
+            return PagedResult.of(slice, sorted.size(), page.page(), page.size());
+        }
     }
 
     static class InMemoryRefreshTokenRepository implements RefreshTokenRepositoryPort {
@@ -709,6 +793,16 @@ class AuthControllerIntegrationTest {
                     logoutUseCase,
                     getCurrentUserUseCase,
                     actorContextAdapter
+            );
+        }
+
+        @Bean
+        UserController userController(UserRepositoryPort userRepository, PasswordEncoder passwordEncoder, Clock clock) {
+            AuditTrailPort auditTrailPort = (entityType, entityId, action, previousState, newState) -> {
+            };
+            return new UserController(
+                    new CreateUserUseCase(userRepository, passwordEncoder, auditTrailPort, clock),
+                    new ListUsersUseCase(userRepository)
             );
         }
 

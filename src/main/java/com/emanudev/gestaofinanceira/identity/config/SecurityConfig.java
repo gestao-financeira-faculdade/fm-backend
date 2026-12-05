@@ -193,6 +193,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, OPERATIONAL_RESOURCES).hasAnyRole("ADMIN", "ANALISTA")
                         .requestMatchers(HttpMethod.DELETE, "/v1/counterparties", "/v1/counterparties/**").hasAnyRole("ADMIN", "ANALISTA")
 
+                        .requestMatchers("/v1/assistant", "/v1/assistant/**").hasAnyRole("ADMIN", "ANALISTA", "AUDITOR")
+
                         // Read access to API resources for ADMIN, ANALISTA, AUDITOR
                         .requestMatchers(HttpMethod.GET, "/v1/**").hasAnyRole("ADMIN", "ANALISTA", "AUDITOR")
 

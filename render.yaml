@@ -32,6 +32,10 @@ services:
         value: https://gf-pwa.onrender.com,https://gestao-financeira-faculdade.github.io
       - key: APP_ERROR_BASE_URI
         value: https://gf-api-gw6y.onrender.com/api/errors
+      - key: APP_ASSISTANT_PROVIDER
+        sync: false
+      - key: APP_ASSISTANT_MODEL
+        value: gemini-3.1-flash-lite
       - key: DB_URL
         sync: false
       - key: DB_USER

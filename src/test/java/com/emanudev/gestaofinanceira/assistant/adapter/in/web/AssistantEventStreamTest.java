@@ -37,7 +37,7 @@ class AssistantEventStreamTest {
         assertThat(events.getFirst().event()).isEqualTo("error");
         assertThat(events.getFirst().data()).isEqualTo(new AssistantStreamEvent.Error(
                 "ASSISTANT_TIMEOUT",
-                "O assistente demorou demais para responder. Tente novamente.",
+                "A resposta demorou demais para chegar. Tente novamente.",
                 "trace-2"));
     }
 

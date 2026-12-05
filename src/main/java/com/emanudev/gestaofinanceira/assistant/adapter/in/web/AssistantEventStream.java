@@ -57,7 +57,7 @@ final class AssistantEventStream {
         AssistantStreamEvent.Error mapped = switch (error) {
             case TimeoutException ignored -> new AssistantStreamEvent.Error(
                     "ASSISTANT_TIMEOUT",
-                    "O assistente demorou demais para responder. Tente novamente.",
+                    "A resposta demorou demais para chegar. Tente novamente.",
                     traceId);
             case AssistantReplyException reply when reply.reason() == AssistantReplyException.Reason.BUSY ->
                     new AssistantStreamEvent.Error(
@@ -67,7 +67,7 @@ final class AssistantEventStream {
             case AssistantReplyException reply when reply.reason() == AssistantReplyException.Reason.MISCONFIGURED ->
                     new AssistantStreamEvent.Error(
                             "ASSISTANT_UNAVAILABLE",
-                            "O assistente está temporariamente indisponível.",
+                            "O serviço de respostas está temporariamente indisponível.",
                             traceId);
             default -> new AssistantStreamEvent.Error(
                     "ASSISTANT_FAILURE",

@@ -30,6 +30,7 @@
         <java.version>25</java.version>
         <datasource-micrometer.version>2.3.0</datasource-micrometer.version>
         <aws-sdk.version>2.31.1</aws-sdk.version>
+        <spring-ai.version>2.0.3</spring-ai.version>
     </properties>
     <dependencies>
         <dependency>
@@ -106,6 +107,11 @@
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>s3</artifactId>
             <version>${aws-sdk.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-google-genai</artifactId>
         </dependency>
 
         <dependency>
@@ -202,6 +208,13 @@
     </dependencies>
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>net.ttddyy.observation</groupId>
                 <artifactId>datasource-micrometer-bom</artifactId>

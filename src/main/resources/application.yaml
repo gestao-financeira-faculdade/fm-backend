@@ -22,6 +22,22 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  mvc:
+    async:
+      request-timeout: ${APP_ASYNC_REQUEST_TIMEOUT:120s}
+  ai:
+    model:
+      chat: ${APP_ASSISTANT_PROVIDER:none}
+      embedding:
+        text: none
+      image: none
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          model: ${APP_ASSISTANT_MODEL:gemini-3.1-flash-lite}
+          temperature: ${APP_ASSISTANT_TEMPERATURE:0.2}
+          max-output-tokens: ${APP_ASSISTANT_MAX_OUTPUT_TOKENS:1024}
   jpa:
     open-in-view: false
     hibernate:
@@ -64,6 +80,16 @@ app:
       secret-key: ${APP_S3_SECRET_KEY:test}
       path-style-access-enabled: ${APP_S3_PATH_STYLE_ACCESS:true}
       auto-create-bucket: ${APP_S3_AUTO_CREATE_BUCKET:true}
+  assistant:
+    max-message-chars: ${APP_ASSISTANT_MAX_MESSAGE_CHARS:2000}
+    max-history-turns: ${APP_ASSISTANT_MAX_HISTORY_TURNS:10}
+    max-history-chars: ${APP_ASSISTANT_MAX_HISTORY_CHARS:8000}
+    max-tool-calls: ${APP_ASSISTANT_MAX_TOOL_CALLS:6}
+    stream-idle-timeout: ${APP_ASSISTANT_STREAM_IDLE_TIMEOUT:45s}
+    heartbeat-interval: ${APP_ASSISTANT_HEARTBEAT_INTERVAL:15s}
+    rate-limit:
+      max-requests: ${APP_ASSISTANT_RATE_LIMIT_MAX_REQUESTS:20}
+      window: ${APP_ASSISTANT_RATE_LIMIT_WINDOW:10m}
   simulation:
     max-concurrent: ${APP_SIMULATION_MAX_CONCURRENT:4}
     grpc:

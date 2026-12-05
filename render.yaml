@@ -8,7 +8,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/actuator/health/readiness
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: prod
@@ -49,4 +49,6 @@ services:
       - key: OTLP_ENDPOINT
         sync: false
       - key: OTLP_AUTHORIZATION
+        sync: false
+      - key: GEMINI_API_KEY
         sync: false
